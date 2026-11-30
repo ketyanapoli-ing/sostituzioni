@@ -644,7 +644,7 @@ function optList(need, currentSubs, selected, act, idx, diviso, nosubLabel, nosu
 }
 
 /* ============ rendering ============ */
-const BUILD = "30/11/2026 · 26";
+const BUILD = "30/11/2026 · 27";
 const THEMEKEY = "sost_theme";
 function themePref() { try { return localStorage.getItem(THEMEKEY) || ""; } catch (e) { return ""; } }
 function applyTheme() { const t = themePref(); if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; const dark = t === "dark" || (!t && matchMedia("(prefers-color-scheme:dark)").matches); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? "#0A2158" : "#0E3C8C"; }
@@ -899,6 +899,20 @@ function healRecuperi() {
   }
   if (ch) { saveLocal(); scheduleSync(); }
 }
+/* compresenza: righe di altri docenti, stessa classe e stessa ora (escluso il sostegno) */
+function compPartners(r) {
+  const cls = (r.classi && r.classi.length) ? r.classi : String(r.classe || "").split("+");
+  return state.sostituzioni.filter(x => !x.del && x.id !== r.id && x.data === r.data && x.ora === r.ora && x.assente !== r.assente && x.tipo !== "sostegno" && r.tipo !== "sostegno" && x.tipo !== "alternativa" && ((x.classi && x.classi.length) ? x.classi : String(x.classe || "").split("+")).some(c => cls.includes(c)));
+}
+/* se un collega in compresenza ha già lo stesso sostituto, la riga diventa «gemella» (conta una volta sola) */
+function linkComp(r) {
+  if (!r.sostituto || r.tipo === "sostegno") return;
+  if (r.id && state.sostituzioni.some(f => !f.del && f.cond && f.condId === r.id)) return;
+  const pt = compPartners(r).find(x => x.sostituto === r.sostituto); if (!pt) return;
+  const m = pt.cond ? state.sostituzioni.find(y => !y.del && y.id === pt.condId) : pt;
+  if (!m || m.id === r.id || m.sostituto !== r.sostituto) return;
+  r.cond = true; r.condId = m.id; r.tier = m.tier; r.anticipo = !!m.anticipo; r.kind = m.kind || null;
+}
 /* compresenza: la riga «gemella» segue il sostituto della riga principale; se la principale sparisce diventa autonoma */
 function healCond() {
   let ch = false; const by = new Map(state.sostituzioni.filter(x => !x.del).map(x => [x.id, x]));
@@ -1104,7 +1118,7 @@ function vDraft() {
   rows.forEach((r, i) => {
     if (r.nosub) return;
     if (r.data !== last) { h += `<div class="mut" style="margin-top:8px"><b>${esc(fmtDateLong(r.data))}</b></div>`; last = r.data; }
-    const others = busy().filter(s => s.assenzaId !== dd.assenza.id).concat(rows.filter((x, j) => j !== i && x.sostituto).map(x => ({ sostituto: x.sostituto, data: x.data, ora: x.ora, tier: x.tier })));
+    const pids = new Set(compPartners(r).map(x => x.id)), others = busy().filter(s => s.assenzaId !== dd.assenza.id && !pids.has(s.id)).concat(rows.filter((x, j) => j !== i && x.sostituto).map(x => ({ sostituto: x.sostituto, data: x.data, ora: x.ora, tier: x.tier })));
     h += `<div class="sub"><div class="h">${r.ora}ª<small>${esc(oraLabel(r.ora))}</small></div><div class="m"><div>${r.classe !== "—" ? "Classe <b>" + esc(r.classe) + "</b> · " : ""}${esc(nice(r.materia))}</div>${r.retarget ? '<div class="mut">L\'altro docente in compresenza era sostituito da questo docente: avrà lo stesso sostituto scelto qui.</div>' : ""}${r.cond ? '<div class="mut">Stesso sostituto dell\'altro docente in compresenza: per cambiarlo scegliere un altro docente qui sotto.</div>' : ""}
     ${optList({ date: r.data, ora: r.ora, classi: r.classi, materia: r.materia, tipo: r.tipo, docenteAssente: dd.assenza.docente }, others, r.sostituto, "draftpick", i, r.diviso, r.tipo === "sostegno" ? "Sostegno non sostituito" : "")}</div></div>`;
   });
@@ -1305,7 +1319,7 @@ function vSyncBox() {
 function dlg(html) { let d = $("#dlg"); if (!d) { d = document.createElement("dialog"); d.id = "dlg"; document.body.appendChild(d); d.addEventListener("click", e => { if (e.target === d) d.close(); }); } d.innerHTML = html; if (!d.open) d.showModal(); return d; }
 function editSub(id) {
   const s = state.sostituzioni.find(x => x.id === id); if (!s) return;
-  const others = busy().filter(x => x.id !== id);
+  const others = busy().filter(x => x.id !== id && !compPartners(s).some(p => p.id === x.id));
   dlg(`<h3 style="margin-top:0">${esc(s.ora)}ª ora · ${esc(s.classe)} · ${esc(nice(s.materia))}</h3><p class="mut">${esc(fmtDateLong(s.data))} — assente: ${esc(nice(s.assente))}</p>
   <input type="hidden" id="es_val" value="${s.sostituto ? esc(s.sostituto + "|" + (s.tier || 0) + "|" + (s.anticipo ? 1 : 0) + "|" + (kindOf(s) || "")) : s.diviso ? "DIV" : s.nosub ? "NOSUB" : ""}">${optList(needFor(s), others, s.sostituto, "espick", undefined, s.diviso, s.acc ? "Accompagna la classe" : s.tipo === "sostegno" ? "Sostegno non sostituito" : "", s.nosub)}
   <div class="row" style="margin-top:14px"><button class="b pri" data-act="essave" data-id="${id}">Salvare</button><button class="b" data-act="dlgclose">Annullare</button></div>`);
@@ -1480,7 +1494,7 @@ document.addEventListener("click", e => {
   else if (a === "draftnosub") { ui.draft.rows.forEach(r => { if (r.tipo === "sostegno" && !r.acc) { r.nosub = true; r.auto = false; r.sostituto = null; r.tier = null; r.kind = null; r.anticipo = false; r.diviso = false; } }); const y = scrollY; render(); scrollTo(0, y); }
   else if (a === "draftsost") { const dd = ui.draft, nr = E.propose(state, { ...dd.assenza, al: dd.assenza.al || dd.assenza.dal }); dd.rows.forEach(r => { if (r.tipo === "sostegno" && r.nosub && !r.acc) { const m = nr.find(x => x.data === r.data && x.ora === r.ora); if (m) Object.assign(r, m, { nosub: false }); } }); const y = scrollY; render(); scrollTo(0, y); }
   else if (a === "editcancel") { ui.form = null; ui.draft = null; ui.sostAsk = null; render(); }
-  else if (a === "essave") { const s = state.sostituzioni.find(x => x.id === id); const v = $("#es_val").value, wasCond = !!s.cond, prev = s.sostituto || null; if (v === "NOSUB") { s.sostituto = null; s.tier = null; s.anticipo = false; s.kind = null; s.diviso = false; s.nosub = true; s.auto = false; } else if (v === "DIV") { s.sostituto = null; s.tier = null; s.anticipo = false; s.kind = null; s.diviso = true; s.nosub = false; s.acc = false; s.auto = true; } else if (!v) { s.sostituto = null; s.tier = null; s.anticipo = false; s.kind = null; s.diviso = false; s.nosub = false; s.acc = false; s.auto = true; } else { s.diviso = false; s.acc = false; const [n, tr, an, kd] = v.split("|"); s.sostituto = n; s.tier = +tr; s.anticipo = an === "1"; s.kind = kd || null; s.nosub = false; s.auto = true; } if (!(wasCond && (s.sostituto || null) === prev && !s.diviso && !s.nosub)) { s.cond = false; s.condId = null; } state.sostituzioni.filter(x => !x.del && x.cond && x.condId === s.id).forEach(f => { if (s.sostituto) { Object.assign(f, { sostituto: s.sostituto, tier: s.tier, anticipo: !!s.anticipo, kind: s.kind || null }); } else { Object.assign(f, { sostituto: null, tier: null, anticipo: false, kind: null, cond: false, condId: null, pending: false }); } f.firmata = false; touch(f); }); s.pending = false; touch(s); $("#dlg").close(); commit(); }
+  else if (a === "essave") { const s = state.sostituzioni.find(x => x.id === id); const v = $("#es_val").value, wasCond = !!s.cond, prev = s.sostituto || null; if (v === "NOSUB") { s.sostituto = null; s.tier = null; s.anticipo = false; s.kind = null; s.diviso = false; s.nosub = true; s.auto = false; } else if (v === "DIV") { s.sostituto = null; s.tier = null; s.anticipo = false; s.kind = null; s.diviso = true; s.nosub = false; s.acc = false; s.auto = true; } else if (!v) { s.sostituto = null; s.tier = null; s.anticipo = false; s.kind = null; s.diviso = false; s.nosub = false; s.acc = false; s.auto = true; } else { s.diviso = false; s.acc = false; const [n, tr, an, kd] = v.split("|"); s.sostituto = n; s.tier = +tr; s.anticipo = an === "1"; s.kind = kd || null; s.nosub = false; s.auto = true; } if (!(wasCond && (s.sostituto || null) === prev && !s.diviso && !s.nosub)) { s.cond = false; s.condId = null; } state.sostituzioni.filter(x => !x.del && x.cond && x.condId === s.id).forEach(f => { if (s.sostituto) { Object.assign(f, { sostituto: s.sostituto, tier: s.tier, anticipo: !!s.anticipo, kind: s.kind || null }); } else { Object.assign(f, { sostituto: null, tier: null, anticipo: false, kind: null, cond: false, condId: null, pending: false }); } f.firmata = false; touch(f); }); if (s.sostituto && !s.cond) linkComp(s); s.pending = false; touch(s); $("#dlg").close(); commit(); }
   else if (a === "dlgclose") $("#dlg").close();
     else if (a === "xlsx") exportXlsx();
   else if (a === "addev") { const ev = { titolo: $("#e_tit").value.trim(), data: $("#e_data").value, ora: $("#e_ora").value, ripeti: $("#e_rip").value, nota: $("#e_nota").value, durata: 30 }; if (!ev.titolo || !ev.data) return toast("Titolo e data sono obbligatori"); put("eventi", ev); ui.evForm = null; commit(); toast("Promemoria aggiunto"); }
@@ -1511,7 +1525,7 @@ document.addEventListener("click", e => {
   else if (a === "recman") { const p = state.permessi.find(x => x.id === t.dataset.id), d = +t.dataset.d; if (!p) return; const it = permessiStato().find(i => i.p.id === p.id); const ex = state.recuperi.find(r => r.id === p.docente && !r.del);
     if (d > 0 && it && it.res > 0) { p.fatteMan = (p.fatteMan || 0) + 1; touch(p); if (ex) { ex.ore = Math.max(0, ex.ore - 1); touch(ex); } commit(); }
     else if (d < 0 && p.fatteMan > 0) { p.fatteMan--; touch(p); recPut(p.docente, (ex ? ex.ore : 0) + 1); commit(); } }
-  else if (a === "draftpick") { const r = ui.draft.rows[+t.dataset.i], v = t.dataset.v, y = scrollY; r.diviso = v === "DIV"; r.cond = false; r.condId = null; r.retarget = undefined; if (v === "NOSUB") { r.nosub = true; r.auto = false; r.sostituto = null; r.tier = null; r.kind = null; r.anticipo = false; r.diviso = false; } else if (!v || v === "DIV") { r.sostituto = null; r.tier = null; r.anticipo = false; r.kind = null; } else { const [n, tr, an, kd] = v.split("|"); r.sostituto = n; r.tier = +tr; r.anticipo = an === "1"; r.kind = kd || null; } render(); scrollTo(0, y); }
+  else if (a === "draftpick") { const r = ui.draft.rows[+t.dataset.i], v = t.dataset.v, y = scrollY; r.diviso = v === "DIV"; r.cond = false; r.condId = null; r.retarget = undefined; if (v === "NOSUB") { r.nosub = true; r.auto = false; r.sostituto = null; r.tier = null; r.kind = null; r.anticipo = false; r.diviso = false; } else if (!v || v === "DIV") { r.sostituto = null; r.tier = null; r.anticipo = false; r.kind = null; } else { const [n, tr, an, kd] = v.split("|"); r.sostituto = n; r.tier = +tr; r.anticipo = an === "1"; r.kind = kd || null; linkComp(r); } render(); scrollTo(0, y); }
   else if (a === "espick") { $("#es_val").value = t.dataset.v; $$("#dlg .opt, #dlg .mc").forEach(x => x.classList.remove("sel")); t.classList.add("sel"); }
   else if (a === "chiudel") { const S = state.settings; S.chiusure = (S.chiusure || []).filter(c => c.id !== id); touch(S); commit(); }
   else if (a === "chiuadd") { const dal = $("#ch_dal").value, al = $("#ch_al").value; if (!dal) return toast("Scegliere la data"); if (al && al < dal) return toast("La data finale è prima di quella iniziale"); const S = state.settings; S.chiusure = (S.chiusure || []).concat({ id: uid(), dal, al: al || "", nota: $("#ch_nota").value.trim() || "Chiusura" }); touch(S); commit(); toast("Chiusura aggiunta"); }
