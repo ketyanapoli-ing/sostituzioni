@@ -368,7 +368,9 @@ const Engine = (() => {
           const tipo = doc.ruolo === "sostegno" || (doc.ruoloOra && doc.ruoloOra[dc + ora] === "sostegno") ? "sostegno" : "lezione";
           needs.push({ date, ora, classi, classe: classi.join("+"), materia: tipo === "sostegno" ? "SOSTEGNO" : (info ? info.materia : doc.materie[0]), tipo, auto: true });
         }
-        // A (alternativa alla religione), DIS (a disposizione) e B (biblioteca): nessuna sostituzione da prevedere
+        /* alternativa alla religione: il docente è assente e gli alunni che segue vanno sistemati (sostituto oppure «alunni sistemati altrove») */
+        else if (cell === "A") needs.push({ date, ora, classi: [], classe: "—", materia: "ALTERNATIVA IRC", tipo: "alternativa", auto: true });
+        // DIS (a disposizione) e B (biblioteca): nessuna sostituzione da prevedere
       }
     }
     return needs;
@@ -531,7 +533,7 @@ const Engine = (() => {
         continue;
       }
       /* compresenza: se un altro docente della stessa classe, nella stessa ora, ha già un sostituto, vale anche per questo docente */
-      const mst0 = n.tipo !== "sostegno" && base.find(x => !x.extra && x.sostituto && !x.diviso && x.tipo !== "sostegno" && x.tipo !== "alternativa" && x.data === n.date && x.ora === n.ora && x.assente !== assenza.docente && ((x.classi && x.classi.length) ? x.classi : String(x.classe || "").split("+")).some(c => n.classi.includes(c)));
+      const mst0 = n.tipo !== "sostegno" && n.tipo !== "alternativa" && base.find(x => !x.extra && x.sostituto && !x.diviso && x.tipo !== "sostegno" && x.tipo !== "alternativa" && x.data === n.date && x.ora === n.ora && x.assente !== assenza.docente && ((x.classi && x.classi.length) ? x.classi : String(x.classe || "").split("+")).some(c => n.classi.includes(c)));
       const mst = mst0 && mst0.sostituto !== assenza.docente ? mst0 : null, rt = mst0 && !mst && !mst0.cond ? mst0 : null; /* rt: l'altro docente era sostituito proprio da questo, che ora è assente */
       if (mst) {
         rows.push({ data: n.date, ora: n.ora, classe: n.classe, classi: n.classi, materia: n.materia, tipo: n.tipo, assente: assenza.docente, sostituto: mst.sostituto, tier: mst.tier, anticipo: !!mst.anticipo, kind: mst.kind || null, motivo: "stesso sostituto dell'altro docente in compresenza", auto: n.auto, cond: true, condId: mst.condId || mst.id, alternative: [] });
@@ -599,7 +601,7 @@ function mergeState(l, r) { const o = { v: 1, orario: newest(l.orario, r.orario)
 const E = Engine;
 const teachers = () => state.orario ? Object.entries(state.orario.docenti).filter(([, d]) => d.ruolo !== "assistente").map(([k, d]) => ({ k, ...d })).sort((a, b) => a.k.localeCompare(b.k)) : [];
 /* modalità di una sostituzione (etichetta) e ore di assenza */
-const modTag = s => s.sostituto ? tierTag(s.tier, "", s.anticipo, kindOf(s)) + (s.cond ? ' <span class="mut">· stesso sostituto in compresenza</span>' : "") : s.diviso ? '<span class="tag tdiv">Classe divisa</span>' : `<span class="uncov">${statoNoSub(s)}</span>`;
+const modTag = s => s.sostituto ? tierTag(s.tier, "", s.anticipo, kindOf(s)) + (s.cond ? ' <span class="mut">· stesso sostituto in compresenza</span>' : "") : s.diviso ? `<span class="tag tdiv">${s.tipo === "alternativa" ? "Alunni sistemati" : "Classe divisa"}</span>` : `<span class="uncov">${statoNoSub(s)}</span>`;
 const oreAss = a => !a ? "" : a.ore === "tutto" ? "tutto il giorno" : "ore " + a.ore.map(o => o + "ª").join(", ");
 const nsTxt = s => s.acc ? "Accompagna la classe" : "Sostegno non sostituito";
 const isOpenSub = s => s.auto !== false && !s.sostituto && !s.diviso;
@@ -639,12 +641,12 @@ function optList(need, currentSubs, selected, act, idx, diviso, nosubLabel, nosu
   const m2p = man2.filter(x => x.pref), m2n = man2.filter(x => !x.pref);
   if (m2p.length) h += `<div class="grp">★ Sostegno preferibile · possono essere allontanati dalla classe</div><div class="mchips">${m2p.map(chipS).join("")}</div>`;
   if (m2n.length) h += `<div class="grp">${m2p.length ? "Altri docenti di sostegno · di norma non allontanabili, ma disponibili" : "Docenti di sostegno · scelta manuale (anche se impegnati altrove)"}</div><div class="mchips">${m2n.map(chipS).join("")}</div>`;
-  const canDiv = !!(need.classi && need.classi.length);
-  return h + `${nosubLabel ? `<button type="button" class="opt tdivopt2 ${nosub ? "sel" : ""}" style="margin-top:10px" ${attr("NOSUB")}><span class="mk"></span><span><b>${esc(nosubLabel)}</b><small>nessuna sostituzione: l'assenza resta registrata</small></span></button>` : ""}<button type="button" class="opt none ${!selected && !diviso && !nosub ? "sel" : ""}" style="margin-top:10px" ${attr("")}><span class="mk"></span><span><b>Nessuno</b><small>l'ora resta scoperta</small></span></button>` + (canDiv ? `<button type="button" class="opt tdivopt ${diviso ? "sel" : ""}" ${attr("DIV")}><span class="mk"></span><span><b>Classe divisa</b><small>nessun sostituto: gli alunni vengono distribuiti nelle altre classi</small></span></button>` : "") + `</div>`;
+  const canDiv = !!(need.classi && need.classi.length) || need.tipo === "alternativa";
+  return h + `${nosubLabel ? `<button type="button" class="opt tdivopt2 ${nosub ? "sel" : ""}" style="margin-top:10px" ${attr("NOSUB")}><span class="mk"></span><span><b>${esc(nosubLabel)}</b><small>nessuna sostituzione: l'assenza resta registrata</small></span></button>` : ""}<button type="button" class="opt none ${!selected && !diviso && !nosub ? "sel" : ""}" style="margin-top:10px" ${attr("")}><span class="mk"></span><span><b>Nessuno</b><small>l'ora resta scoperta</small></span></button>` + (canDiv ? `<button type="button" class="opt tdivopt ${diviso ? "sel" : ""}" ${attr("DIV")}><span class="mk"></span><span><b>${need.tipo === "alternativa" ? "Alunni sistemati altrove" : "Classe divisa"}</b><small>${need.tipo === "alternativa" ? "nessun sostituto: gli alunni vengono sistemati in altre classi o gruppi" : "nessun sostituto: gli alunni vengono distribuiti nelle altre classi"}</small></span></button>` : "") + `</div>`;
 }
 
 /* ============ rendering ============ */
-const BUILD = "30/11/2026 · 27";
+const BUILD = "08/12/2026 · 28";
 const THEMEKEY = "sost_theme";
 function themePref() { try { return localStorage.getItem(THEMEKEY) || ""; } catch (e) { return ""; } }
 function applyTheme() { const t = themePref(); if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; const dark = t === "dark" || (!t && matchMedia("(prefers-color-scheme:dark)").matches); const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = dark ? "#0A2158" : "#0E3C8C"; }
@@ -665,9 +667,6 @@ const closedOn = d => E.closedNote(state, d);
 function schoolStep(d, dir) { let x = E.addDays(d, dir); for (let i = 0; i < 400 && closedOn(x); i++) x = E.addDays(x, dir); return x; }
 function firstSchoolDay(d) { return closedOn(d) ? schoolStep(d, 1) : d; }
 function ensureCalendar() {
-  /* le ore di alternativa alla religione non prevedono sostituzione: tolte anche dalle sostituzioni già salvate */
-  const vecchie = state.sostituzioni.filter(x => !x.del && x.tipo === "alternativa");
-  if (vecchie.length) { vecchie.forEach(x => { x.del = true; touch(x); }); saveLocal(); scheduleSync(); }
   /* correzioni al calendario preimpostato (chiusure che la scuola non ha): tolte anche dai dati già salvati */
   const S = state.settings, ERRATE = [["2026-10-30", "2026-11-02", "Ponte di Ognissanti"], ["2027-02-11", "2027-02-13", "Giornate dello sport"], ["2027-05-31", "2027-06-01", "Ponte della Festa della Repubblica"]];
   const errata = c => ERRATE.some(([a, b, n]) => c.dal === a && c.al === b && c.nota === n);
@@ -777,7 +776,7 @@ function vOggi() {
   const nsAbs = [...new Set(day.filter(x => x.nosub && !x.acc).map(x => x.assente))], accAbs = [...new Set(day.filter(x => x.acc).map(x => x.assente))];
   if (nsAbs.length) h += `<div class="ok-note"><b>Sostegno non sostituito:</b> ${nsAbs.map(a => `${esc(nice(a))} (${day.filter(x => x.assente === a && x.nosub && !x.acc).length} ${day.filter(x => x.assente === a && x.nosub && !x.acc).length === 1 ? "ora" : "ore"})`).join(", ")}. L'assenza è solo registrata: nessuna sostituzione prevista.</div>`;
   if (accAbs.length) h += `<div class="ok-note"><b>Classe accompagnata in uscita:</b> ${accAbs.map(a => `${esc(nice(a))} (${[...new Set(day.filter(x => x.assente === a && x.acc).map(x => x.classe))].join(", ")})`).join(", ")}. Per quella classe non è prevista nessuna sostituzione.</div>`;
-  h += confAlert(d) + recAlert() + pendAlert() + calBox(d);
+  h += domaniAlert() + confAlert(d) + recAlert() + pendAlert() + calBox(d);
   const cn = closedOn(d);
   if (cn) h += `<div class="card empty"><b>${esc(cn)}</b>${wk ? "Scuola chiusa: nessuna lezione e nessuna sostituzione da fare." : "Nel fine settimana non ci sono lezioni."}</div>`;
   else if (!day.length) h += `<div class="card empty"><b>Nessuna assenza</b>Per questa data non c'è niente da coprire. Per registrare un'assenza usare «+ Assenza».</div>`;
@@ -792,7 +791,7 @@ function vOggi() {
         h += `<div class="hour"><div class="ruler"><b>${n}ª</b><small>${esc(oraLabel(n).replace("–", "–​"))}</small></div><div class="slots">`;
         for (const s of x.rows.filter(r => r.ora === n)) {
           const none = s.classe === "—", open = isOpenSub(s);
-          const who = s.sostituto ? `<b>${esc(nice(s.sostituto))}</b>${tierTag(s.tier, "", s.anticipo, kindOf(s))}${s.cond ? ' <span class="mut" style="font-size:11px">· stesso sostituto in compresenza</span>' : ""}` : s.diviso ? `<span class="tag tdiv">Classe divisa</span>` : s.nosub ? `<span class="nosub">${nsTxt(s)}</span>` : open ? (s.pending ? `<span class="pend">Da assegnare</span>` : `<span class="uncov">Scoperta</span>`) : `<span class="mut">da gestire a mano</span>`;
+          const who = s.sostituto ? `<b>${esc(nice(s.sostituto))}</b>${tierTag(s.tier, "", s.anticipo, kindOf(s))}${s.cond ? ' <span class="mut" style="font-size:11px">· stesso sostituto in compresenza</span>' : ""}` : s.diviso ? `<span class="tag tdiv">${s.tipo === "alternativa" ? "Alunni sistemati" : "Classe divisa"}</span>` : s.nosub ? `<span class="nosub">${nsTxt(s)}</span>` : open ? (s.pending ? `<span class="pend">Da assegnare</span>` : `<span class="uncov">Scoperta</span>`) : `<span class="mut">da gestire a mano</span>`;
           h += `<div class="slot ${open ? "open" : ""} ${s.diviso && !s.sostituto ? "div" : ""}"><div class="cls ${none ? "na" : s.classe.length > 3 ? "sm" : ""}">${none ? "IRC" : esc(s.classe)}</div>
       <div class="who"><div class="l1">${who}</div><div class="l2">${esc(nice(s.materia))}</div></div>
       <div class="act">${s.sostituto ? `<label class="chk"><input type="checkbox" data-act="firmata" data-id="${s.id}" ${s.firmata ? "checked" : ""}>sul registro</label>` : "<span></span>"}<button class="b sm" data-act="editsub" data-id="${s.id}">Cambiare</button></div></div>`;
@@ -868,6 +867,32 @@ function permessiStato() {
   return items;
 }
 /* sostituti che risultano assenti nella stessa ora */
+/* ore senza sostituto del prossimo giorno di scuola */
+function domaniScoperte() { const d = schoolStep(todayStr(), 1); return { d, rows: subs().filter(s => s.data === d && isOpenSub(s)) }; }
+function domaniAlert() {
+  if (!state.orario) return "";
+  const { d, rows } = domaniScoperte(); if (!rows.length || ui.date === d) return "";
+  const by = {}; rows.forEach(r => by[r.assente] = (by[r.assente] || 0) + 1);
+  return `<div class="note bad"><b>${esc(d === E.addDays(todayStr(), 1) ? "Domani" : "Prossimo giorno di scuola")} (${esc(fmtDate(d))}): ${rows.length} ${rows.length === 1 ? "ora senza sostituto" : "ore senza sostituto"}</b> · ${Object.keys(by).sort().map(k => `${esc(nice(k))} (${by[k]})`).join(", ")}. <button class="link" data-act="gotoday" data-date="${d}">Aprire il giorno</button></div>`;
+}
+function notifica(titolo, corpo) {
+  const fb = () => { try { new Notification(titolo, { body: corpo }); } catch (e) { } };
+  try { if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) { navigator.serviceWorker.getRegistration().then(r => r && r.active ? r.showNotification(titolo, { body: corpo, tag: "sost-domani" }).catch(fb) : fb()).catch(fb); return; } } catch (e) { }
+  fb();
+}
+function avvisoDomani(prova) {
+  if (!state.orario || !("Notification" in window) || Notification.permission !== "granted") return false;
+  const t = state.settings.avvisoOra === undefined ? "17:00" : state.settings.avvisoOra; if (!t && !prova) return false;
+  const now = new Date(), [h, m] = (t || "17:00").split(":").map(Number);
+  if (!prova && now.getHours() * 60 + now.getMinutes() < h * 60 + m) return false;
+  const { d, rows } = domaniScoperte(); if (!rows.length) return false;
+  const key = todayStr() + "|" + d + "|" + rows.length; let last = ""; try { last = localStorage.getItem("sost_avv") || ""; } catch (e) { }
+  if (!prova && last === key) return false;
+  try { localStorage.setItem("sost_avv", key); } catch (e) { }
+  const by = {}; rows.forEach(r => by[r.assente] = (by[r.assente] || 0) + 1);
+  notifica(`${rows.length} ${rows.length === 1 ? "ora senza sostituto" : "ore senza sostituto"} (${fmtDate(d)})`, Object.keys(by).sort().map(k => `${nice(k)}: ${by[k]}`).join(" · "));
+  return true;
+}
 function confAlert(d) {
   const map = E.absentSlots(state, d, null), ab = (n, o) => map[n] === "ALL" || (map[n] && map[n].has(o));
   const L = subs().filter(s => s.data === d && s.sostituto && ab(s.sostituto, s.ora)).sort((a, b) => a.ora - b.ora);
@@ -902,7 +927,7 @@ function healRecuperi() {
 /* compresenza: righe di altri docenti, stessa classe e stessa ora (escluso il sostegno) */
 function compPartners(r) {
   const cls = (r.classi && r.classi.length) ? r.classi : String(r.classe || "").split("+");
-  return state.sostituzioni.filter(x => !x.del && x.id !== r.id && x.data === r.data && x.ora === r.ora && x.assente !== r.assente && x.tipo !== "sostegno" && r.tipo !== "sostegno" && x.tipo !== "alternativa" && ((x.classi && x.classi.length) ? x.classi : String(x.classe || "").split("+")).some(c => cls.includes(c)));
+  return state.sostituzioni.filter(x => !x.del && x.id !== r.id && x.data === r.data && x.ora === r.ora && x.assente !== r.assente && x.tipo !== "sostegno" && r.tipo !== "sostegno" && r.tipo !== "alternativa" && x.tipo !== "alternativa" && ((x.classi && x.classi.length) ? x.classi : String(x.classe || "").split("+")).some(c => cls.includes(c)));
 }
 /* se un collega in compresenza ha già lo stesso sostituto, la riga diventa «gemella» (conta una volta sola) */
 function linkComp(r) {
@@ -1091,7 +1116,8 @@ function vAssenze() {
   <div id="chiusibox">${chiusiBox(dr)}</div><div id="orebox">${oreChips(dr)}</div><div id="motbox">${motBox(dr)}</div>
   <label class="f">Nota (facoltativa)</label><input id="f_nota" value="${esc(dr.nota)}">
   <label style="display:block;margin:10px 0"><input type="checkbox" id="f_prom" ${dr.promemoria ? "checked" : ""}> Creare un promemoria per quel giorno</label>
-  <div class="row"><button class="b pri" data-act="calc">Calcolare le sostituzioni</button><button class="b" data-act="calclater">Salvare solo l'assenza</button>${dr.editId ? '<button class="b" data-act="editcancel">Annullare la modifica</button>' : ""}</div><p class="mut" style="margin:8px 0 0">${dr.editId ? "Le sostituzioni già scelte restano per le ore che non cambiano. " : ""}«Salvare solo l'assenza» lascia le sostituzioni da definire: vedere la schermata Oggi.</p></div>`;
+  <div class="row"><button class="b pri" data-act="calc">Calcolare le sostituzioni</button><button class="b" data-act="calclater">Salvare solo l'assenza</button><button class="b" data-act="simula">Simulare, senza registrare</button>${dr.editId ? '<button class="b" data-act="editcancel">Annullare la modifica</button>' : ""}</div><p class="mut" style="margin:8px 0 0">${dr.editId ? "Le sostituzioni già scelte restano per le ore che non cambiano. " : ""}«Salvare solo l'assenza» lascia le sostituzioni da definire: vedere la schermata Oggi.</p></div>`;
+  if (ui.sim) h += vSim();
   if (ui.sostAsk) h += vSostAsk();
   if (ui.draft) h += vDraft();
   h += vExtra();
@@ -1099,7 +1125,7 @@ function vAssenze() {
   h += `<div class="card"><h3>Assenze registrate</h3>${abs.length ? abs.map(a => {
     const n = subs().filter(s => s.assenzaId === a.id).sort((x, y) => x.data.localeCompare(y.data) || x.ora - y.ora), u = n.filter(isOpenSub), pend = u.some(s => s.pending);
     return `<div class="abs"><div class="sub"><div class="m"><b>${esc(nice(a.docente))}</b> · ${esc(fmtDate(a.dal))}${a.al && a.al !== a.dal ? " → " + esc(fmtDate(a.al)) : ""}<div class="mut">${a.ore === "tutto" ? "tutto il giorno" : "ore " + a.ore.join(", ")} · ${esc(a.motivo || "")} · ${n.some(s => s.nosub) && !n.some(s => !s.nosub) ? `<span class="nosub">${n.every(s => s.acc) ? "accompagna la classe" : "sostegno non sostituito"} (${n.length} ${n.length === 1 ? "ora" : "ore"})</span>` : (c => `${c} ${c === 1 ? "sostituzione" : "sostituzioni"}`)(n.filter(s => s.sostituto).length)}${n.some(s => s.diviso) ? ` · classe divisa (${n.filter(s => s.diviso).length})` : ""}${u.length ? ` · <span class="${pend ? "pend" : "uncov"}">${u.length} ${pend ? "da assegnare" : "scoperte"}</span>` : ""}</div></div>${u.length ? `<button class="b sm pri" data-act="defsub" data-id="${a.id}">${pend ? "Definire" : "Riproporre"}</button>` : ""}<button class="b sm" data-act="editabs" data-id="${a.id}">Modificare</button><button class="b sm" data-act="gotoday" data-date="${a.dal}">Aprire</button><button class="b sm bad" data-act="delabs" data-id="${a.id}">✕</button></div>
-    ${n.length ? `<details class="subs"><summary>Sostituzioni (${n.length}) · da correggere</summary>${n.map(s => `<div class="sub"><div class="m"><b>${esc(fmtDate(s.data))} · ${s.ora}ª</b> ${s.classe === "—" ? "IRC" : "classe " + esc(s.classe)}<div class="mut">${s.sostituto ? esc(nice(s.sostituto)) + tierTag(s.tier, "", s.anticipo, kindOf(s)) : s.diviso ? "Classe divisa" : s.nosub ? nsTxt(s) : s.auto === false ? "da gestire a mano" : s.pending ? "Da assegnare" : "Scoperta"}</div></div><button class="b sm" data-act="editsub" data-id="${s.id}">Cambiare</button></div>`).join("")}</details>` : ""}</div>`;
+    ${n.length ? `<details class="subs"><summary>Sostituzioni (${n.length}) · da correggere</summary>${n.map(s => `<div class="sub"><div class="m"><b>${esc(fmtDate(s.data))} · ${s.ora}ª</b> ${s.classe === "—" ? "IRC" : "classe " + esc(s.classe)}<div class="mut">${s.sostituto ? esc(nice(s.sostituto)) + tierTag(s.tier, "", s.anticipo, kindOf(s)) : s.diviso ? (s.tipo === "alternativa" ? "Alunni sistemati" : "Classe divisa") : s.nosub ? nsTxt(s) : s.auto === false ? "da gestire a mano" : s.pending ? "Da assegnare" : "Scoperta"}</div></div><button class="b sm" data-act="editsub" data-id="${s.id}">Cambiare</button></div>`).join("")}</details>` : ""}</div>`;
   }).join("") : '<span class="mut">Nessuna assenza.</span>'}</div>`;
   h += vRecGest() + vRecStorico();
   return h;
@@ -1140,7 +1166,7 @@ const meseLabel = k => MESI[+k.slice(5) - 1] + " " + k.slice(0, 4);
 function regRows() {
   if (ui.regMode === "mesi") { const ms = (ui.regMonths || []).slice().sort(), set = new Set(ms); return { a: ms[0] ? ms[0] + "-01" : "", b: ms.length ? ms[ms.length - 1] + "-31" : "", label: ms.length ? ms.map(meseLabel).join(", ") : "nessun mese scelto", rows: subs().filter(s => set.has(s.data.slice(0, 7))).sort((x, y) => x.data.localeCompare(y.data) || x.assente.localeCompare(y.assente) || x.ora - y.ora || x.classe.localeCompare(y.classe)) }; }
   const [a, b] = rangeOf(ui.regMode, ui.regDate); return { a, b, label: `dal ${fmtShort(a)} al ${fmtShort(b)}`, rows: subs().filter(s => s.data >= a && s.data <= b).sort((x, y) => x.data.localeCompare(y.data) || x.assente.localeCompare(y.assente) || x.ora - y.ora || x.classe.localeCompare(y.classe)) }; }
-const statoNoSub = s => s.diviso ? "classe divisa" : s.acc ? "accompagna la classe" : s.nosub ? "non sostituita (sostegno)" : s.auto === false ? "da gestire a mano" : s.pending ? "da assegnare" : "scoperta";
+const statoNoSub = s => s.diviso ? (s.tipo === "alternativa" ? "alunni sistemati" : "classe divisa") : s.acc ? "accompagna la classe" : s.nosub ? "non sostituita (sostegno)" : s.auto === false ? "da gestire a mano" : s.pending ? "da assegnare" : "scoperta";
 /* assenze registrate che toccano il periodo del report (anche senza ore da coprire) */
 function regAbs() {
   const { a, b } = regRows(), ms = ui.regMode === "mesi" ? new Set(ui.regMonths || []) : null;
@@ -1259,6 +1285,7 @@ function vPromemoria() {
   <label class="f">Nota</label><input id="e_nota" value="${esc(f.nota)}"><div class="row" style="margin-top:10px"><button class="b pri" data-act="addev">Aggiungere</button></div></div>
   <div class="card"><h3>Prossimi promemoria</h3>${list.length ? list.map(({ e, d }) => `<div class="sub"><div class="h">${esc(fmtDate(d))}<small>${esc(e.ora || "")}${e.ripeti ? " · settim." : ""}</small></div><div class="m"><b>${esc(e.titolo)}</b><div class="mut">${esc(e.nota || "")}</div></div><button class="b sm bad" data-act="delev" data-id="${e.id}">Eliminare</button></div>`).join("") : '<span class="mut">Nessun promemoria nei prossimi 45 giorni.</span>'}</div>
   <div class="card"><h3>Avvisi</h3><p class="mut">I promemoria compaiono nella scheda «Oggi» il giorno stabilito. Con l'app aperta è possibile ricevere anche un avviso a schermo. Una pagina web chiusa non può mandare notifiche al telefono.</p>
+  <div class="row"><label>Avviso delle ore senza sostituto del giorno dopo, alle <input type="time" id="e_avv" value="${esc(state.settings.avvisoOra === undefined ? "17:00" : state.settings.avvisoOra)}" style="width:120px"></label>${perm === "granted" ? '<button class="b" data-act="avvtest">Provare ora</button>' : ""}</div><p class="mut" style="margin:4px 0 10px">Lasciare vuoto per non ricevere l'avviso. L'avviso arriva solo se l'app è aperta sul dispositivo (anche in una scheda in secondo piano) o appena la si apre dopo quell'ora; in ogni caso, aprendo l'app, in «Oggi» compare l'avviso rosso con le ore scoperte del giorno dopo.</p>
   <div class="row"><label>Preavviso (min) <input type="number" min="0" max="240" id="e_pre" value="${state.settings.preavviso}" style="width:80px"></label>${perm === "default" ? '<button class="b" data-act="notif">Attivare gli avvisi ad app aperta</button>' : `<span class="mut">Avvisi: ${perm === "granted" ? "attivi" : perm === "denied" ? "bloccati dal browser" : "non supportati"}</span>`}</div></div>`;
 }
 function checkNotifiche() {
@@ -1301,7 +1328,7 @@ function vImpostazioni() {
   h += `<p class="mut" style="text-align:center;font-size:12px">Versione dell'app: ${BUILD}</p>`;
   { const SD = teachers().filter(t => t.ruolo === "sostegno" || (t.ruoloOra && Object.values(t.ruoloOra).includes("sostegno"))), pr = state.settings.sostPref || [];
     h += `<div class="card"><h2>Docenti di sostegno</h2><p class="mut">Toccare i docenti di sostegno che possono essere allontanati dalla classe: nella scelta del sostituto compaiono per primi, evidenziati con ★. Gli altri restano comunque selezionabili (a volte mancano gli alunni che seguono).</p>${SD.length ? `<div class="chips">${SD.map(t => `<span class="chip sm ${pr.includes(t.k) ? "on" : ""}" data-act="sostpref" data-k="${esc(t.k)}">${pr.includes(t.k) ? "★ " : ""}${esc(nice(t.k))}</span>`).join("")}</div>` : '<p class="mut">Nessun docente di sostegno nell\'orario.</p>'}</div>`; }
-  h += `<div class="card"><h2>Regole di sostituzione</h2><ol style="margin:0;padding-left:20px"><li>Docenti già presenti nella classe (sostegno e compresenza)</li><li>Docenti che devono recuperare, se l'ora è una buca o in coda al loro orario (senza anticipare l'ingresso)</li><li>Docenti a disposizione, poi docenti impegnati nell'alternativa alla religione (IRC)</li><li>Docenti che devono recuperare, se l'ora anticipa l'ingresso: da concordare con il docente</li><li>Docenti con disponibilità a ore eccedenti</li><li>Scelta manuale: docenti con lezione quel giorno e liberi in quell'ora, più tutti i docenti di sostegno (anche se impegnati altrove), con in evidenza quelli «preferibili» impostati in Impostazioni</li></ol><p class="mut">Se nessun sostituto è disponibile, è possibile segnare «Classe divisa».</p><p class="mut">A parità di fascia: meno sostituzioni nel mese, poi chi conosce già la classe o la materia. Le ore di alternativa alla religione del docente assente non prevedono sostituzione.</p></div>`;
+  h += `<div class="card"><h2>Regole di sostituzione</h2><ol style="margin:0;padding-left:20px"><li>Docenti già presenti nella classe (sostegno e compresenza)</li><li>Docenti che devono recuperare, se l'ora è una buca o in coda al loro orario (senza anticipare l'ingresso)</li><li>Docenti a disposizione, poi docenti impegnati nell'alternativa alla religione (IRC)</li><li>Docenti che devono recuperare, se l'ora anticipa l'ingresso: da concordare con il docente</li><li>Docenti con disponibilità a ore eccedenti</li><li>Scelta manuale: docenti con lezione quel giorno e liberi in quell'ora, più tutti i docenti di sostegno (anche se impegnati altrove), con in evidenza quelli «preferibili» impostati in Impostazioni</li></ol><p class="mut">Se nessun sostituto è disponibile, è possibile segnare «Classe divisa».</p><p class="mut">A parità di fascia: meno sostituzioni nel mese, poi chi conosce già la classe o la materia. Le ore di alternativa alla religione del docente assente compaiono come «IRC»: gli alunni che segue vanno sistemati con un sostituto oppure con «Alunni sistemati altrove».</p></div>`;
   return h;
 }
 function vSyncBox() {
@@ -1338,7 +1365,38 @@ function editDisp(id) {
 function readForm() {
   const f = ui.form; f.docente = $("#f_doc").value; f.dal = $("#f_dal").value; f.al = $("#f_al").value; f.motivo = $("#f_mot").value; f.nota = $("#f_nota").value; f.promemoria = $("#f_prom").checked; return f;
 }
+/* ---- SIMULAZIONE: quante ore e chi potrebbe sostituire, senza registrare nulla ---- */
+function simula() {
+  const f = readForm();
+  if (!f.docente) return toast("Scegliere il docente");
+  if (!f.dal) return toast("Scegliere la data");
+  if (f.al && f.al < f.dal) return toast("La data finale è prima di quella iniziale");
+  if (!f.tutto && !f.ore.length) return toast("Scegliere le ore oppure «Tutto il giorno»");
+  if (!E.datesBetween(f.dal, f.al && f.al >= f.dal ? f.al : f.dal).some(x => E.dayCode(x) && !closedOn(x))) return toast("I giorni scelti sono festivi o di chiusura della scuola");
+  const accOk = f.motivo === "Uscita didattica" ? (f.accomp || []).filter(c => classiAccompagnabili(f).includes(c)) : [];
+  const a = { id: "simulazione", docente: f.docente, accompagna: accOk, dal: f.dal, al: f.al && f.al !== f.dal ? f.al : "", ore: f.tutto ? "tutto" : [...f.ore].sort(), motivo: f.motivo, nota: f.nota };
+  const rows = E.propose(state, { ...a, al: a.al || a.dal });
+  rows.forEach(r => { if (r.auto && !r.sostituto && !r.diviso && !r.nosub) { const need = { date: r.data, ora: r.ora, classi: r.classi, materia: r.materia, tipo: r.tipo, docenteAssente: a.docente }; r.nMan = E.manualCandidates(state, need, { subs: busy(), absMap: E.absentSlots(state, r.data, null) }, new Set()).length; } });
+  ui.sim = { a, rows }; ui.draft = null; ui.sostAsk = null; render(); setTimeout(() => $("#simcard")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+}
+function vSim() {
+  const q = ui.sim, rows = q.rows, a = q.a, da = rows.filter(r => !r.nosub), cov = da.filter(r => r.sostituto).length, scop = da.filter(r => !r.sostituto), sost = da.filter(r => r.tipo === "sostegno").length;
+  const per = a.al && a.al !== a.dal ? `${fmtDate(a.dal)} → ${fmtDate(a.al)}` : fmtDate(a.dal), n = (k, u, p) => `${k} ${k === 1 ? u : p}`;
+  const chi = {}; da.forEach(r => { if (r.sostituto && !r.cond) chi[r.sostituto] = (chi[r.sostituto] || 0) + 1; });
+  let h = `<div class="card" id="simcard"><h2>Simulazione · non registrata</h2><p class="mut">${esc(nice(a.docente))} · ${esc(per)} · ${esc(oreAss(a))}. Nulla è stato salvato.</p>`;
+  if (!rows.length) return h + `<div class="note">In quel periodo il docente non ha ore da coprire.</div><div class="row"><button class="b" data-act="simclose">Chiudere</button></div></div>`;
+  h += `<div class="${scop.length ? "note" : "ok-note"}"><b>${n(da.length, "ora da coprire", "ore da coprire")}</b>${sost ? ` (di cui ${n(sost, "di sostegno", "di sostegno")})` : ""}: ${n(cov, "ha un sostituto disponibile", "hanno un sostituto disponibile")}${scop.length ? `, <b>${n(scop.length, "non ha candidati", "non hanno candidati")}</b>` : ""}.</div>`;
+  const names = Object.keys(chi).sort(); if (names.length) h += `<p style="margin:6px 0"><b>Chi potrebbe sostituire:</b> ${names.map(k => `${esc(nice(k))} (${n(chi[k], "ora", "ore")})`).join(", ")}</p>`;
+  let last = "";
+  for (const r of rows) {
+    if (r.data !== last) { h += `<div class="mut" style="margin-top:10px"><b>${esc(fmtDateLong(r.data))}</b></div>`; last = r.data; }
+    const al = (r.alternative || []).slice(1, 4).map(x => esc(nice(x.docente))).join(", ");
+    h += `<div class="sub"><div class="h">${r.ora}ª<small>${esc(oraLabel(r.ora))}</small></div><div class="m"><div>${r.classe !== "—" ? "Classe <b>" + esc(r.classe) + "</b> · " : "<b>IRC</b> · "}${esc(nice(r.materia))}</div>${r.nosub ? `<div class="nosub">Accompagna la classe: nessuna sostituzione</div>` : r.sostituto ? `<div><b>${esc(nice(r.sostituto))}</b>${tierTag(r.tier, "", r.anticipo, r.kind)}${r.cond ? ' <span class="mut">· come l\'altro docente in compresenza</span>' : ""}</div>${al ? `<div class="mut">Altre possibilità: ${al}</div>` : ""}` : `<div class="uncov">Nessun candidato automatico</div><div class="mut">${r.nMan ? `Scelta manuale possibile tra ${r.nMan} ${r.nMan === 1 ? "docente" : "docenti"}` : "Nessun docente libero: resta solo «classe divisa»"}</div>`}</div></div>`;
+  }
+  return h + `<p class="mut" style="margin-top:10px">La simulazione tiene conto delle assenze e delle sostituzioni già registrate, non di altre ipotesi.</p><div class="row" style="margin-top:8px"><button class="b pri" data-act="simreg">Registrare davvero l'assenza</button><button class="b" data-act="simclose">Chiudere</button></div></div>`;
+}
 function calc(later) {
+  ui.sim = null;
   const f = readForm();
   if (!f.docente) return toast("Scegliere il docente");
   if (!f.dal) return toast("Scegliere la data");
@@ -1480,6 +1538,10 @@ document.addEventListener("click", e => {
   else if (a === "orachip") { readForm(); const n = +t.dataset.n, f = ui.form; f.tutto = false; f.ore = f.ore.includes(n) ? f.ore.filter(x => x !== n) : [...f.ore, n]; if (!f.ore.length) f.tutto = true; render(); }
   else if (a === "calc") calc();
   else if (a === "calclater") calc(true);
+  else if (a === "simula") simula();
+  else if (a === "avvtest") { if (!avvisoDomani(true)) toast("Domani non ci sono ore senza sostituto"); }
+  else if (a === "simclose") { ui.sim = null; render(); }
+  else if (a === "simreg") { calc(); }
   else if (a === "sostno") sostBuild(true);
   else if (a === "sostsi") sostBuild(false);
   else if (a === "sostcancel") { ui.sostAsk = null; render(); }
@@ -1568,7 +1630,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => {
   const t = e.target, a = t.dataset && t.dataset.act; if (!a) return;
-  if (a === "formchg") { const prev = ui.form.docente; readForm(); const ok = Object.keys(oreDocente(ui.form)).map(Number); if (prev !== ui.form.docente) { ui.form.tutto = true; ui.form.ore = []; } else { ui.form.ore = ui.form.ore.filter(n => ok.includes(n)); if (!ui.form.ore.length) ui.form.tutto = true; } formBits(); }
+  if (a === "formchg") { if (ui.sim) { ui.sim = null; readForm(); render(); return; } const prev = ui.form.docente; readForm(); const ok = Object.keys(oreDocente(ui.form)).map(Number); if (prev !== ui.form.docente) { ui.form.tutto = true; ui.form.ore = []; } else { ui.form.ore = ui.form.ore.filter(n => ok.includes(n)); if (!ui.form.ore.length) ui.form.tutto = true; } formBits(); }
   else if (a === "daypick") { if (t.value) { ui.date = t.value; syncFormDate(); render(); } }
   else if (a === "xfirmata") { const x = (state.incarichi || []).find(y => y.id === t.dataset.id); if (!x) return; x.firmata = t.checked; touch(x); commit(); }
   else if (a === "firmata") { const s = state.sostituzioni.find(x => x.id === t.dataset.id); s.firmata = t.checked; touch(s); commit(); }
@@ -1584,6 +1646,7 @@ document.addEventListener("change", e => {
   else if (a === "maxsost") { state.settings.maxSostegnoGiorno = Math.max(0, +t.value); touch(state.settings); commit(); }
   else if (a === "recore") { const r = state.recuperi.find(x => x.id === t.dataset.id); r.ore = Math.max(0, +t.value || 0); if (state.permessi.some(p => !p.del && p.docente === r.id)) r.adj = r.ore - recBase(r.id); touch(r); commit(); }
   else if (a === "dispon") { const k = t.dataset.id; if (t.checked) { put("disp", { id: k, slot: [], nota: "", dv: false }); commit(); editDisp(k); } else { del("disp", k); commit(); } }
+  else if (t.id === "e_avv") { state.settings.avvisoOra = t.value; touch(state.settings); commit(); }
   else if (t.id === "e_pre") { state.settings.preavviso = Math.max(0, +t.value || 0); touch(state.settings); commit(); }
 });
 document.addEventListener("DOMContentLoaded", () => {
@@ -1649,14 +1712,14 @@ async function sync(manual) {
   syncing = false;
 }
 window.addEventListener("online", () => scheduleSync());
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") scheduleSync(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { scheduleSync(); avvisoDomani(); } });
 
 /* ============ avvio ============ */
 (async function init() {
   await handleRedirect();
   render();
   if (getTok()) sync(false); else if (cfg.clientId && ui.sync.st === "off") { ui.sync = { st: "login", msg: "accedere a Microsoft per sincronizzare" }; renderSyncBadge(); }
-  setInterval(checkNotifiche, 30000);
+  setInterval(() => { checkNotifiche(); avvisoDomani(); }, 30000); setTimeout(avvisoDomani, 3000);
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => { });
 })();
 </script>
